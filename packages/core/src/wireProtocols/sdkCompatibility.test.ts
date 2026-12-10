@@ -112,6 +112,18 @@ test('the OpenAI SDK runs a tool round trip on chat completions', async () => {
   });
 });
 
+test('an answer OpenAI refused reaches the model with its words when chat completions send it back', async () => {
+  const wallet = scriptedWallet(textReply('Here is another way'));
+  const client = new OpenAI({ apiKey: 'aiwallet', fetch: wallet.fetch, maxRetries: 0 });
+  // A refused answer as OpenAI's own servers write it, kept in the conversation an app sends next.
+  const refused: OpenAI.ChatCompletionMessage = { role: 'assistant', content: null, refusal: 'I cannot do that.' };
+  await client.chat.completions.create({
+    model: 'x',
+    messages: [{ role: 'user', content: 'Hi' }, refused, { role: 'user', content: 'Why not?' }],
+  });
+  assert.deepEqual(wallet.requests[0].messages[1], { role: 'assistant', content: 'I cannot do that.' });
+});
+
 test('the OpenAI SDK streams the Responses protocol with structured output', async () => {
   const wallet = scriptedWallet(textReply('{"city":"Paris"}'));
   const client = new OpenAI({ apiKey: 'aiwallet', fetch: wallet.fetch, maxRetries: 0 });

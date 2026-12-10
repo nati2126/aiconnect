@@ -31,6 +31,7 @@ interface WireToolCall {
 interface WireMessage {
   role: string;
   content?: string | WirePart[] | null;
+  refusal?: string | null;
   tool_calls?: WireToolCall[];
   tool_call_id?: string;
 }
@@ -95,7 +96,10 @@ function assistantMessage(message: WireMessage, names: Map<string, string>): Cha
     id: call.id, name: call.function.name, arguments: requestToolArguments(call.function.arguments),
   }));
   toolCalls.forEach((call) => names.set(call.id, call.name));
-  return { role: 'assistant', content: textOf(partsOf(message.content)), ...(toolCalls.length ? { toolCalls } : {}) };
+  // A refused answer comes back with its words in `refusal` and no content. They stay in the conversation, as the
+  // words of a refusal part do, so the model reads what it answered.
+  const content = textOf(partsOf(message.content)) || (message.refusal ?? '');
+  return { role: 'assistant', content, ...(toolCalls.length ? { toolCalls } : {}) };
 }
 
 function readMessages(messages: WireMessage[]): ChatMessage[] {
