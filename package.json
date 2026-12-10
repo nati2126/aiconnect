@@ -18,6 +18,7 @@
     "test": "node --test \"packages/*/src/**/*.test.ts\" \"apps/*/src/**/*.test.ts\"",
     "e2e": "npm run e2e -w @tensorpass/demo",
     "lint": "eslint .",
+    "predev": "npm run build -w packages",
     "dev": "npm run dev -w @tensorpass/demo",
     "release:check": "node scripts/check-release.mjs",
     "release:smoke": "node scripts/check-package-install.mjs"
