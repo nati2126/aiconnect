@@ -259,9 +259,9 @@ function readFormat(format: NonNullable<ResponsesBody['text']>['format']): Respo
   return { type: 'json', name: format.name, schema: format.schema, strict: format.strict };
 }
 
-// These options name what OpenAI stores: a conversation, and with `conversation` the AI SDK leaves out every earlier
-// answer that has an id, or a prompt, whose instructions the request then leaves out. The wallet stores none, so the
-// request would reach the model without them.
+// Each option names something OpenAI stores: a conversation or a prompt. With `conversation` the AI SDK leaves out
+// every earlier answer that has an id, and with `prompt` the request leaves out the prompt's instructions. The wallet
+// stores none, so the request would reach the model without them.
 function refuseStoredState(body: ResponsesBody): void {
   if (body.previous_response_id) {
     throw unsupported('previous_response_id: send the whole conversation, AI Wallet keeps none');
@@ -270,7 +270,7 @@ function refuseStoredState(body: ResponsesBody): void {
     throw unsupported('conversation: send the whole conversation, AI Wallet keeps none');
   }
   if (body.prompt) {
-    throw unsupported('prompt: send its instructions in instructions, AI Wallet keeps no prompt');
+    throw unsupported('prompt: send the prompt\'s instructions and messages in the request, AI Wallet keeps no prompt');
   }
 }
 

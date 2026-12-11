@@ -178,7 +178,8 @@ test('a prompt stored by OpenAI is refused, since the model would answer without
   const url = new URL('https://api.openai.com/v1/responses');
   assert.throws(() => createOpenAiResponses().read({ input: 'Hi', prompt: { id: 'pmpt_1' } }, url), {
     status: 400,
-    message: 'AI Wallet does not take prompt: send its instructions in instructions, AI Wallet keeps no prompt',
+    message: 'AI Wallet does not take prompt: send the prompt\'s instructions and messages in the request, '
+      + 'AI Wallet keeps no prompt',
   });
 });
 

@@ -301,7 +301,7 @@ const model = wrapLanguageModel({
 });
 ```
 
-One call takes the same setting as `providerOptions: { openai: { store: false } }`. The wallet stores no conversation, so the `conversation` and `previousResponseId` options of the OpenAI provider get a 400.
+One call takes the same setting as `providerOptions: { openai: { store: false } }`. The wallet stores no conversation, so the `conversation` and `previousResponseId` options of the OpenAI provider get a 400. So do a stored `prompt` on the Responses API and Gemini's `cachedContent`.
 
 ## WordPress and Shopify
 
