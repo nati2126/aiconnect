@@ -89,6 +89,14 @@ test('an allowed function name the request does not declare is refused with a 40
   }
 });
 
+test('a cache stored by Google is refused, since the model would answer without its contents', () => {
+  const cached = { contents: QUESTION, cachedContent: 'cachedContents/abc' };
+  assert.throws(() => geminiContents.read(cached, URL_GENERATE), {
+    status: 400,
+    message: 'AI Wallet does not take cachedContent: send the cached contents in the request, AI Wallet keeps no cache',
+  });
+});
+
 test('a function response carries the images of its parts after its response, and refuses a file there', () => {
   const contents = [
     ...QUESTION,

@@ -47,6 +47,7 @@ interface GenerateBody {
   systemInstruction?: string | WireContent;
   tools?: WireTool | WireTool[];
   toolConfig?: { functionCallingConfig?: { mode?: string; allowedFunctionNames?: string[] } };
+  cachedContent?: string;
   generationConfig?: {
     maxOutputTokens?: number;
     temperature?: number;
@@ -232,6 +233,11 @@ function readToolUse(body: GenerateBody): ToolUse {
 
 function read(raw: Record<string, unknown>, url: URL): WireRequest {
   const body = raw as GenerateBody;
+  // A cache Google stores holds contents the request then leaves out. The wallet stores none, so the request would
+  // reach the model without them.
+  if (body.cachedContent) {
+    throw unsupported('cachedContent: send the cached contents in the request, AI Wallet keeps no cache');
+  }
   const generation = body.generationConfig ?? {};
   if ((generation.candidateCount ?? 1) > 1) {
     throw unsupported('several candidates per request');

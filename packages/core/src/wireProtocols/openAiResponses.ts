@@ -66,6 +66,7 @@ interface ResponsesBody {
   top_p?: number;
   previous_response_id?: string;
   conversation?: string | { id: string } | null;
+  prompt?: { id: string } | null;
   stream?: boolean;
 }
 
@@ -258,20 +259,24 @@ function readFormat(format: NonNullable<ResponsesBody['text']>['format']): Respo
   return { type: 'json', name: format.name, schema: format.schema, strict: format.strict };
 }
 
-// Both options name a conversation the provider stores, and with `conversation` the AI SDK leaves out every earlier
-// answer that has an id. The wallet stores none, so the request would reach the model without them.
-function refuseStoredConversation(body: ResponsesBody): void {
+// These options name what OpenAI stores: a conversation, and with `conversation` the AI SDK leaves out every earlier
+// answer that has an id, or a prompt, whose instructions the request then leaves out. The wallet stores none, so the
+// request would reach the model without them.
+function refuseStoredState(body: ResponsesBody): void {
   if (body.previous_response_id) {
     throw unsupported('previous_response_id: send the whole conversation, AI Wallet keeps none');
   }
   if (body.conversation) {
     throw unsupported('conversation: send the whole conversation, AI Wallet keeps none');
   }
+  if (body.prompt) {
+    throw unsupported('prompt: send its instructions in instructions, AI Wallet keeps no prompt');
+  }
 }
 
 function read(raw: Record<string, unknown>, answered: AnsweredMessages): WireRequest {
   const body = raw as ResponsesBody;
-  refuseStoredConversation(body);
+  refuseStoredState(body);
   const { tools, toolChoice } = readToolUse(body);
   return {
     request: {

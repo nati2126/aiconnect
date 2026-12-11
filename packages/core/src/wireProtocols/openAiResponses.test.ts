@@ -174,6 +174,14 @@ test('a conversation stored by the provider is refused, as previous_response_id 
   assert.equal(wallet.requests.length, 0);
 });
 
+test('a prompt stored by OpenAI is refused, since the model would answer without its instructions', () => {
+  const url = new URL('https://api.openai.com/v1/responses');
+  assert.throws(() => createOpenAiResponses().read({ input: 'Hi', prompt: { id: 'pmpt_1' } }, url), {
+    status: 400,
+    message: 'AI Wallet does not take prompt: send its instructions in instructions, AI Wallet keeps no prompt',
+  });
+});
+
 test('the fetch keeps the 256 messages it last wrote or read', async () => {
   const wallet = scriptedWallet(...Array.from({ length: 258 }, (_, index) => textReply(`Answer ${index}`)));
   const answers = [];
