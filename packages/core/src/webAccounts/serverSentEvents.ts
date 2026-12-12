@@ -45,9 +45,11 @@ function eventReader() {
   return { read, end: () => (heldReturn ? read('\n') : []) };
 }
 
-export async function* serverSentEvents(response: Response): AsyncGenerator<Record<string, unknown>> {
+// Yields each event's JSON, and returns whether the stream ended on `[DONE]`: a body that closes without it
+// gave no finish signal of its own.
+export async function* serverSentEvents(response: Response): AsyncGenerator<Record<string, unknown>, boolean> {
   if (!response.body) {
-    return;
+    return false;
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   const events = eventReader();
@@ -56,14 +58,14 @@ export async function* serverSentEvents(response: Response): AsyncGenerator<Reco
       const { value, done } = await reader.read();
       for (const data of done ? events.end() : events.read(value)) {
         if (data === DONE) {
-          return;
+          return true;
         }
         if (data) {
           yield JSON.parse(data) as Record<string, unknown>;
         }
       }
       if (done) {
-        return;
+        return false;
       }
     }
   } finally {

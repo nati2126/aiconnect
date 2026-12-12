@@ -171,6 +171,12 @@ export class AnswerAssembly {
     this.model = model;
   }
 
+  // Whether a chunk named how the answer finished. A stream that closes without one, and without `[DONE]`, was
+  // cut off (openAiCompatibleSession.ts).
+  hasFinishReason(): boolean {
+    return this.reason !== undefined;
+  }
+
   // Takes one chunk and returns the text it adds.
   add(chunk: Chunk): string {
     this.model = chunk.model || this.model;

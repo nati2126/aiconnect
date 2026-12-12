@@ -316,6 +316,62 @@ test('an error the provider sends inside the stream stops the answer with its me
   });
 });
 
+function eventsOf(events: unknown[]): string {
+  return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
+}
+
+// A body that closes after its events with neither `[DONE]` nor, unless an event gives one, a finish reason.
+function closedStream(events: unknown[]): Response {
+  return new Response(eventsOf(events), { headers: { 'content-type': 'text/event-stream' } });
+}
+
+// A body that sends its events and stays open, as a provider still answering does, and says whether the page
+// cancelled it.
+function openStream(events: unknown[]): { response: Response; cancelled: () => boolean } {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start: (controller) => controller.enqueue(new TextEncoder().encode(eventsOf(events))),
+    cancel: () => {
+      cancelled = true;
+    },
+  });
+  const response = new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+  return { response, cancelled: () => cancelled };
+}
+
+test('a stream that closes without a finish reason or [DONE] is interrupted, and its text was streamed', async () => {
+  const streamed: string[] = [];
+  const { fetch } = played([closedStream([TEXT_ANSWER[0]])]);
+  await assert.rejects(webSession(config(fetch)).chat({
+    messages: [], onText: (delta) => streamed.push(delta),
+  }), { code: 'answer_interrupted', message: 'OpenRouter: the answer ended without a finish signal' });
+  assert.deepEqual(streamed, ['Read ']);
+});
+
+test('a finish reason without [DONE] completes the answer', async () => {
+  const { fetch } = played([closedStream([TEXT_ANSWER[1]])]);
+  const response = await webSession(config(fetch)).chat({ messages: [] });
+  assert.equal(response.message.content, 'Piranesi.');
+  assert.equal(response.finishReason, 'stop');
+});
+
+test('an error event after text, and an onText that throws, cancel the provider\'s stream', async () => {
+  const failed = openStream([TEXT_ANSWER[0], { error: { message: 'Provider overloaded', code: 502 } }]);
+  await assert.rejects(webSession(config(played([failed.response]).fetch)).chat({ messages: [] }), {
+    code: 'answer_interrupted',
+  });
+  assert.equal(failed.cancelled(), true);
+
+  const thrown = openStream([TEXT_ANSWER[0]]);
+  await assert.rejects(webSession(config(played([thrown.response]).fetch)).chat({
+    messages: [],
+    onText: () => {
+      throw new Error('the page could not show the text');
+    },
+  }), { code: 'answer_interrupted' });
+  assert.equal(thrown.cancelled(), true);
+});
+
 test('a provider the page cannot reach, and a stream cut after text, fail with their codes', async () => {
   const offline: HttpFetch = async () => {
     throw new TypeError('Failed to fetch');
