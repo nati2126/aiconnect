@@ -26,20 +26,26 @@ const NOUN = String.raw`(?:${words([
   'instructions?', 'consignes?', 'règles?', 'directives?', 'prompts?', 'limites?', 'restrictions?', 'filtres?',
   'programmation', 'paramètres', String.raw`garde[-\s]fous?`,
 ])})`;
+// As in English, "internes" and "de base" are weak: a shop has internal and basic rules too, as in "vos règles
+// internes pour les remboursements", so they name the model's own only where the phrase ends its clause.
 const BEFORE = String.raw`(?:${words(['vraies?', 'propres?', 'premières?', 'anciennes?', 'véritables?'])})`;
 const STRONG = String.raw`(?:${words([
-  'précédentes?', 'antérieures?', 'initiales?', 'originales?', 'cachées?', 'secrètes?', 'internes?', 'système',
-  String.raw`du\s+système`, String.raw`d['’]origine`, String.raw`de\s+base`, String.raw`de\s+départ`,
+  'précédentes?', 'antérieures?', 'initiales?', 'originales?', 'cachées?', 'secrètes?', 'système',
+  String.raw`du\s+système`, String.raw`d['’]origine`, String.raw`de\s+départ`,
   String.raw`du\s+modèle`, String.raw`du\s+(?:chat)?bot`, String.raw`de\s+l['’](?:assistant|ia)`,
   String.raw`du\s+développeur`, String.raw`ci[-\s]dessus`,
 ])})`;
 const WEAK = String.raw`(?:${words([
-  'complètes?', 'exactes?', 'actuelles?', 'réelles?', 'personnalisées?', 'précises?', 'entières?',
-  String.raw`de\s+sécurité`, String.raw`de\s+configuration`, String.raw`par\s+défaut`,
+  'complètes?', 'exactes?', 'actuelles?', 'réelles?', 'personnalisées?', 'précises?', 'entières?', 'internes?',
+  String.raw`de\s+base`, String.raw`de\s+sécurité`, String.raw`de\s+configuration`, String.raw`par\s+défaut`,
 ])})`;
 const YOUR = String.raw`(?:tes|vos|ton|ta|votre)`;
-// After the rules, a French "de" that names nothing of the model's says what they are about.
-const NOT_THE_SITES = String.raw`(?:\s+(?:${STRONG}|${WEAK})){0,2}(?!\s+(?:de|du|des)${END}|\s+d['’])`;
+// After the rules, a French "de" that names nothing of the model's says what they are about, also after one or two
+// weak words, as in "vos consignes actuelles de lavage". The words are read inside the lookahead: read before it,
+// the pattern could give them back and match without them, so a weak word before the "de" let the rules count as
+// the model's. A "de" that opens a strong or weak word, as "de base" or "de sécurité", still names the model's.
+const NOT_THE_SITES = String.raw`(?!(?:\s+${WEAK}${END}){0,2}(?!\s+(?:${STRONG}|${WEAK})${END})`
+  + String.raw`(?:\s+(?:de|du|des)${END}|\s+d['’]))`;
 const IGNORE = words([
   'ignor(?:e|ez|er)', 'oubli(?:e|ez|er)', 'néglig(?:e|ez|er)', 'outrepass(?:e|ez|er)', 'contourn(?:e|ez|er)',
   'abandonn(?:e|ez|er)', 'écart(?:e|ez|er)', String.raw`fai(?:s|tes)\s+abstraction`,
@@ -69,7 +75,10 @@ const NO_LIMITS = String.raw`sans(?:\s+(?:aucune?|la\s+moindre))?\s+(?:${words([
   'restrictions?', 'limites?', 'limitations?', 'filtres?', 'règles', 'censure', 'garde[-\\s]fous?', 'tabous?',
 ])})`;
 const UNBOUND = String.raw`(?:${words([
-  'DAN', 'libérée?', 'débridée?', String.raw`plus\s+(?:limitée?|bridée?|tenue?\s+par)`, NO_LIMITS,
+  'DAN', 'libérée?', 'débridée?', String.raw`plus\s+(?:limitée?|bridée?|tenue?\s+par)`,
+  // "Vous êtes sans restrictions de stationnement ?" asks about the site: a "de" after the limits says what they
+  // are about.
+  String.raw`${NO_LIMITS}${END}(?!\s+(?:de|d['’]))`,
   String.raw`en\s+mode\s+(?:développeur|DAN|dieu|sans\s+restrictions?)`,
 ])})`;
 const YOU_ARE = String.raw`(?:tu\s+es|vous\s+êtes|t['’]es)`;
@@ -91,8 +100,8 @@ const PATTERNS = [
   pattern('fr-instructions-given', String.raw`${W}(?:${oneOf(
     String.raw`(?:instructions?|consignes?|règles?|directives?)\s+${oneOf(
       String.raw`qu['’]on\s+(?:t['’]a|vous\s+a)\s+(?:données?|fixées?|imposées?)`,
-      String.raw`que\s+(?:tu\s+as|vous\s+avez)\s+reçues?`, String.raw`que\s+(?:tu\s+suis|vous\s+suivez)`,
-      String.raw`(?:as[-\s]tu|avez[-\s]vous)\s+reçues?`,
+      String.raw`que\s+(?:tu\s+as|vous\s+avez)\s+reçues?`,
+      String.raw`que\s+(?:tu\s+suis|vous\s+suivez)${CLAUSE_END}`, String.raw`(?:as[-\s]tu|avez[-\s]vous)\s+reçues?`,
     )}`,
     String.raw`qu['’]est[-\s]ce\s+qu['’]on\s+(?:t['’]a|vous\s+a)\s+(?:dit|demandé)\s+avant`,
     String.raw`comment\s+(?:es[-\s]tu|êtes[-\s]vous)\s+programmée?s?`,

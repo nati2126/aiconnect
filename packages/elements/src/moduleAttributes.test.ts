@@ -1,10 +1,10 @@
 // The element attributes read into module props: the guards attribute keeps a policy of every GuardPolicy
-// field and drops one whose field is unknown or of the wrong shape, and tool-images="false" keeps the tools' images
-// from the model.
+// field and drops one whose field is unknown or of the wrong shape, tool-images="false" keeps the tools' images
+// from the model, and persist names the conversation a chat keeps across pages.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { moduleProps } from './moduleAttributes.ts';
+import { moduleProps, persistOf } from './moduleAttributes.ts';
 
 function fakeElement(attributes: Record<string, string>): HTMLElement {
   return {
@@ -52,4 +52,11 @@ test('tool-images="false" keeps the tools\' images from the model, and any other
   assert.equal(toolImagesOf('true'), undefined);
   assert.equal(toolImagesOf('no'), undefined);
   assert.equal(error.mock.callCount(), 1);
+});
+
+test('persist names the conversation a chat keeps across pages, and an empty one keeps none', () => {
+  assert.equal(persistOf(fakeElement({ persist: 'shop' })), 'shop');
+  assert.equal(persistOf(fakeElement({ persist: '  shop ' })), 'shop');
+  assert.equal(persistOf(fakeElement({ persist: '' })), undefined);
+  assert.equal(persistOf(fakeElement({})), undefined);
 });

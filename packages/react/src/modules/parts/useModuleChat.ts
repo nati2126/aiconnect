@@ -18,6 +18,7 @@ export interface ModuleChatOptions {
   mcp?: string;
   guards?: GuardPolicy;
   toolImages?: boolean;
+  persist?: string;
 }
 
 // The states in which the connection is still settling on its own, without the visitor.
@@ -137,9 +138,9 @@ function useResetOnSignOut(reset: () => void) {
   }), [client, reset]);
 }
 
-export function useModuleChat({ system, tools, mcp, guards, toolImages }: ModuleChatOptions) {
+export function useModuleChat({ system, tools, mcp, guards, toolImages, persist }: ModuleChatOptions) {
   const toolSource = useMemo(() => tools ?? (mcp ? mcpTools(mcp) : undefined), [tools, mcp]);
-  const chat = useAiChat({ system, tools: toolSource, guards, toolImages });
+  const chat = useAiChat({ system, tools: toolSource, guards, toolImages, persist });
   const { pendingQuestion, ask, forget } = usePendingQuestion(chat.send);
   const draft = useCarriedDraft();
   const { turns, reset: resetChat, dropFailedTurn } = chat;

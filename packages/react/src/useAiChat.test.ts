@@ -9,38 +9,56 @@ import type {
   AiConnect, ChatMessage, ChatRequest, ChatResponse, ConnectionState, ProviderSession, ToolCallOptions, ToolSource,
 } from '@tensorpass/aiconnect';
 import type { PreparedAttachment } from '@tensorpass/aiconnect/attachments';
-import type { ChatTurn } from './useAiChat.ts';
+import type { ChatTurn, UseAiChatOptions } from './useAiChat.ts';
 
-// The hook's state: each `useState` and `useRef` of one call of the hook, in order.
+// The hook's state: each `useState` and `useRef` of the hook, in order, which a render reads again from `cursor`
+// on as React does, and the effects the last render asked for, which a test runs as React would after it.
 interface HookCells {
   values: unknown[];
+  cursor: number;
+  effects: (() => unknown)[];
+  // What the effects of the last render return, run before the next render's effects as React runs them.
+  cleanups: (() => void)[];
   context: unknown;
 }
-const cells: HookCells = { values: [], context: null };
+const cells: HookCells = { values: [], cursor: 0, effects: [], cleanups: [], context: null };
+
+function runCleanups(): void {
+  for (const cleanup of cells.cleanups.splice(0)) {
+    cleanup();
+  }
+}
 Object.assign(globalThis, { aiChatTestCells: cells });
 
 const reactStandIn = `
 const cells = globalThis.aiChatTestCells;
 export function useState(initial) {
-  const index = cells.values.length;
-  cells.values.push(initial);
+  const index = cells.cursor++;
+  if (index === cells.values.length) {
+    cells.values.push(initial);
+  }
   const set = (next) => { cells.values[index] = typeof next === 'function' ? next(cells.values[index]) : next; };
-  return [initial, set];
+  return [cells.values[index], set];
 }
 export function useRef(initial) {
-  const ref = { current: initial };
-  cells.values.push(ref);
-  return ref;
+  const index = cells.cursor++;
+  if (index === cells.values.length) {
+    cells.values.push({ current: initial });
+  }
+  return cells.values[index];
 }
 export function useCallback(callback) {
   return callback;
+}
+export function useEffect(effect) {
+  cells.effects.push(effect);
 }
 `;
 const providerStandIn = 'export function useAiConnect() { return globalThis.aiChatTestCells.context; }';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (context.parentURL?.endsWith('/useAiChat.ts')) {
+    if (context.parentURL?.endsWith('/useAiChat.ts') || context.parentURL?.endsWith('/useKeptConversation.ts')) {
       if (specifier === 'react') {
         return { url: `data:text/javascript,${encodeURIComponent(reactStandIn)}`, shortCircuit: true };
       }
@@ -108,10 +126,13 @@ function heldFirstSession(stopped: { text: string } | 'error', ...answers: strin
 // Empties the hook's cells and connects the page to the session, through an account that reads no images unless
 // `link` says otherwise.
 function connect(session: ProviderSession, link: Partial<ConnectionState & { status: 'connected' }> = {}): void {
+  runCleanups();
   cells.values = [];
+  cells.cursor = 0;
+  cells.effects = [];
   const reads = { image: false, pdf: false };
   const state = { status: 'connected', providerName: 'Claude', model: 'm', session, reads, ...link };
-  const client = { state, settledState: async () => state } as unknown as AiConnect;
+  const client = { state, settledState: async () => state, subscribe: () => () => undefined } as unknown as AiConnect;
   cells.context = {
     client, state, moduleMessages: builtInModuleMessages.en, failureMessages: builtInFailureMessages.en,
   };
@@ -301,4 +322,188 @@ test('a stop while the model\'s reads are looked up ends the question at once an
   assert.equal(requests.length, 0);
   assert.equal(cells.values[5], false);
   assert.equal(turns()[0]?.answer, '');
+});
+
+// A page's tab, whose sessionStorage a test reads and writes in the map it returns. The page never goes.
+function openTab(t: { after: (cleanup: () => void) => void }): Map<string, string> {
+  const values = new Map<string, string>();
+  const sessionStorage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
+  };
+  Object.assign(globalThis, { window: { sessionStorage, addEventListener() {}, removeEventListener() {} } });
+  t.after(() => Reflect.deleteProperty(globalThis, 'window'));
+  return values;
+}
+
+// Starts a render of the hook from its first cell, as React does once its state changed.
+function nextRender(): void {
+  runCleanups();
+  cells.cursor = 0;
+  cells.effects = [];
+}
+
+// Renders the hook again and runs the effects of that render.
+function useRenderedChat(options: UseAiChatOptions) {
+  nextRender();
+  const chat = useAiChat(options);
+  for (const effect of cells.effects) {
+    const cleanup = effect();
+    if (typeof cleanup === 'function') {
+      cells.cleanups.push(cleanup as () => void);
+    }
+  }
+  return chat;
+}
+
+// Lets the settled state the effects wait for arrive.
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// The cells after the hook's own: the name the conversation is kept under, whether the page settled which AI
+// answers it, the latest values of the hook, then whether the page took the conversation back.
+const restoredCell = 10;
+const turnsCell = 4;
+
+const PIRANESI = 'https://books.example/piranesi';
+
+// What an earlier page of the shop kept: one question, answered after a search that gave the book's address.
+const keptShop = JSON.stringify({
+  format: 1,
+  account: null,
+  open: true,
+  turns: [{ question: 'Which book?', answer: `Try [Piranesi](${PIRANESI}).`, tools: [] }],
+  transcript: [
+    { role: 'user', content: 'Which book?' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'search_books', arguments: {} }] },
+    { role: 'tool', toolCallId: 'c1', name: 'search_books', content: JSON.stringify({ url: PIRANESI }) },
+    { role: 'assistant', content: `Try [Piranesi](${PIRANESI}).` },
+  ],
+});
+
+test('a chat kept under a name takes its conversation back, under this page\'s instructions and links', async (t) => {
+  const tab = openTab(t);
+  tab.set('aiconnect:chat:shop', keptShop);
+  const { session, requests } = bookSession('Circe, also a myth told again.');
+  connect(session);
+  const options = { system: 'You answer about the books of this page.', persist: 'shop' };
+  useRenderedChat(options);
+  await settle();
+  const chat = useRenderedChat(options);
+  await settle();
+  assert.equal(cells.values[restoredCell], true);
+  assert.deepEqual((cells.values[turnsCell] as ChatTurn[]).map(({ question }) => question), ['Which book?']);
+  assert.equal(chat.linkAllowed(PIRANESI), true, 'the search the earlier page ran gave this address');
+  await chat.send('And another one?');
+  const [instructions, ...sent] = requests[0].messages;
+  assert.match(String(instructions.content), /You answer about the books of this page\./);
+  assert.deepEqual(sent.filter(({ role }) => role === 'user').map(({ content }) => content),
+    ['Which book?', 'And another one?']);
+});
+
+test('a chat kept under a name keeps each exchange once its answer ends, and New chat forgets it', async (t) => {
+  const tab = openTab(t);
+  const { session } = bookSession('Try Piranesi.');
+  connect(session);
+  const options = { system: 'You answer about books.', persist: 'shop' };
+  const chat = useRenderedChat(options);
+  await settle();
+  assert.equal(tab.size, 0, 'an empty conversation keeps nothing');
+  await chat.send('Which book next?');
+  useRenderedChat(options);
+  await settle();
+  const kept = JSON.parse(tab.get('aiconnect:chat:shop')!) as { turns: ChatTurn[]; transcript: ChatMessage[] };
+  assert.deepEqual(kept.turns.map(({ question, answer: text }) => ({ question, text })), [
+    { question: 'Which book next?', text: 'Try Piranesi.' },
+  ]);
+  assert.deepEqual(kept.transcript.map(({ content }) => content), ['Which book next?', 'Try Piranesi.']);
+  chat.reset();
+  useRenderedChat(options);
+  await settle();
+  assert.equal(tab.size, 0);
+});
+
+test('a page whose AI is not connected forgets the conversation an earlier page kept, and shows none', async (t) => {
+  const tab = openTab(t);
+  tab.set('aiconnect:chat:shop', keptShop);
+  const { session } = bookSession();
+  connect(session);
+  const context = cells.context as { client: { state: ConnectionState }; state: ConnectionState };
+  context.client.state = { status: 'noWallet' };
+  Object.assign(context.client, { settledState: async () => ({ status: 'noWallet' }) });
+  const options = { system: 'You answer about books.', persist: 'shop' };
+  useRenderedChat(options);
+  await settle();
+  useRenderedChat(options);
+  await settle();
+  assert.equal(tab.size, 0);
+  assert.deepEqual(cells.values[turnsCell], []);
+  assert.equal(cells.values[restoredCell], false);
+});
+
+test('a chat without a name keeps nothing in the tab', async (t) => {
+  const tab = openTab(t);
+  const { session } = bookSession('Try Piranesi.');
+  connect(session);
+  const chat = useRenderedChat({ system: 'You answer about books.' });
+  await settle();
+  await chat.send('Which book next?');
+  useRenderedChat({ system: 'You answer about books.' });
+  await settle();
+  assert.equal(tab.size, 0);
+});
+
+test('a chat keeps its conversation under the name it started with, and reports a later one', async (t) => {
+  const tab = openTab(t);
+  const errors = t.mock.method(console, 'error', () => undefined);
+  const { session } = bookSession('Try Piranesi.');
+  connect(session);
+  const chat = useRenderedChat({ system: 'You answer about books.', persist: 'shop' });
+  await settle();
+  await chat.send('Which book next?');
+  useRenderedChat({ system: 'You answer about books.', persist: 'help' });
+  await settle();
+  assert.deepEqual([...tab.keys()], ['aiconnect:chat:shop']);
+  assert.ok(errors.mock.calls.some(({ arguments: [text] }) => /"shop", not "help"/.test(String(text))));
+});
+
+test('a conversation another account answered is forgotten in place of reaching this page\'s account', async (t) => {
+  const tab = openTab(t);
+  tab.set('aiconnect:chat:shop', keptShop);
+  const { session, requests } = bookSession('Circe.');
+  connect(session, { account: 'openrouter' });
+  const options = { system: 'You answer about books.', persist: 'shop' };
+  useRenderedChat(options);
+  await settle();
+  const chat = useRenderedChat(options);
+  await settle();
+  assert.equal(tab.size, 0);
+  assert.deepEqual(cells.values[turnsCell], []);
+  assert.equal(cells.values[restoredCell], false);
+  await chat.send('A book?');
+  assert.deepEqual(requests[0].messages.filter(({ role }) => role === 'user').map(({ content }) => content),
+    ['A book?']);
+  useRenderedChat(options);
+  await settle();
+  assert.equal((JSON.parse(tab.get('aiconnect:chat:shop')!) as { account: string }).account, 'openrouter');
+});
+
+test('a site that forgets the conversation at its own sign out starts the chat over and keeps nothing', async (t) => {
+  const tab = openTab(t);
+  const { forgetConversation } = await import('./savedConversation.ts');
+  const { session } = bookSession('Try Piranesi.');
+  connect(session);
+  const options = { system: 'You answer about books.', persist: 'shop' };
+  const chat = useRenderedChat(options);
+  await settle();
+  await chat.send('Which book next?');
+  useRenderedChat(options);
+  await settle();
+  assert.equal(tab.size, 1);
+  forgetConversation('shop');
+  useRenderedChat(options);
+  await settle();
+  assert.equal(tab.size, 0);
+  assert.deepEqual(cells.values[turnsCell], []);
+  assert.deepEqual((cells.values[0] as { current: ChatMessage[] }).current.map(({ role }) => role), ['system']);
 });

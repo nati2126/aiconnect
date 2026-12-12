@@ -5,7 +5,9 @@
 // `guards`: a question or an answer they stop shows the site's safe answer in its place, and
 // `linkAllowed` tells the interface which links of an answer it may draw. A question may carry the files
 // the visitor attached, which reach the model as the account that answers reads them, and the images the site's
-// tools return reach a model that reads them unless the site sets `toolImages: false`.
+// tools return reach a model that reads them unless the site sets `toolImages: false`. A site that gives the
+// conversation a name in `persist` keeps it for the rest of the tab's visit, so the next page it loads takes it back
+// (savedConversation.ts).
 
 import { useCallback, useRef, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
@@ -21,7 +23,9 @@ import type { PreparedAttachment } from '@tensorpass/aiconnect/attachments';
 import { useAiConnect } from './AiConnectProvider.tsx';
 import { failureText } from './messages.ts';
 import type { FailureMessages, ModuleMessages } from './messages.ts';
+import { forgetSaved } from './savedConversation.ts';
 import { withinRequestBudget } from './transcriptBudget.ts';
+import { useConversationName, useKeptConversation } from './useKeptConversation.ts';
 
 export interface ToolActivity {
   call: ToolCall;
@@ -51,6 +55,9 @@ export interface ChatTurn {
   // The answer was stopped before its end, by `stop` or by a question sent while it ran; `answer` keeps the
   // words written until then.
   stopped?: boolean;
+  // The answer failed; the hook's `error` says why while it is the last turn. A failed turn adds nothing to the
+  // conversation the model reads.
+  failed?: boolean;
 }
 
 export interface UseAiChatOptions {
@@ -62,6 +69,10 @@ export interface UseAiChatOptions {
   // Whether the images the site's tools return reach a model that reads them; on unless `false`. The guards read
   // text only, so a site whose tools return images it does not control turns them off.
   toolImages?: boolean;
+  // A name to keep the conversation under for the rest of the tab's visit, so the next page the site loads takes
+  // it back. Chats with the same name on different pages share it; the chats of one page each take their own. Read
+  // once, as the chat starts. Left out, the conversation ends with the page.
+  persist?: string;
 }
 
 // Before the first question there is no answer, so no link to draw.
@@ -252,6 +263,7 @@ async function sendQuestion(question: AskedQuestion, context: SendContext): Prom
       showStop(reason, run, copy);
     } else if (!signal.aborted) {
       // An answer the site stopped itself ends without an error.
+      run.writes.updateTurn((turn) => ({ ...turn, failed: true }));
       setFailure(answerFailure(reason, connection, failures));
     }
   } finally {
@@ -264,7 +276,7 @@ async function sendQuestion(question: AskedQuestion, context: SendContext): Prom
   }
 }
 
-export function useAiChat({ system, tools, guards, toolImages = true }: UseAiChatOptions) {
+export function useAiChat({ system, tools, guards, toolImages = true, persist }: UseAiChatOptions) {
   const { client, state, moduleMessages, failureMessages } = useAiConnect();
   const transcript = useRef<ChatMessage[]>([{ role: 'system', content: system }]);
   const abort = useRef<AbortController | null>(null);
@@ -275,6 +287,7 @@ export function useAiChat({ system, tools, guards, toolImages = true }: UseAiCha
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<AnswerFailure | null>(null);
+  const name = useConversationName(persist);
 
   // The session is read from the client when the question is sent, so a question kept while the
   // wallet connected the site goes out as soon as the client is connected.
@@ -300,7 +313,12 @@ export function useAiChat({ system, tools, guards, toolImages = true }: UseAiCha
     setGuard(null);
     setTurns([]);
     setFailure(null);
-  }, [system]);
+    if (name) {
+      forgetSaved(name);
+    }
+  }, [system, name]);
+  const restored = useKeptConversation({ name, client, system, guards, transcript, activeGuard, setGuard, setTurns,
+    running: { turns, busy }, reset });
 
   // Takes back the last turn when it failed before any text of its answer, so asking it again does not repeat it.
   // The tool cards it shows go with it, since the question asked again runs its tools again.
@@ -318,5 +336,7 @@ export function useAiChat({ system, tools, guards, toolImages = true }: UseAiCha
     reads: (state.status === 'connected' ? state.reads : undefined) ?? UNKNOWN_READS,
     dictation: (state.status === 'connected' ? state.dictation : undefined) ?? null,
     linkAllowed: guard?.linkAllowed ?? NO_LINKS,
+    // The page took back the conversation an earlier page kept under `persist`.
+    restored,
   };
 }

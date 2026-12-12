@@ -142,6 +142,11 @@ export function localeOf(element: HTMLElement): Locale {
   return 'en';
 }
 
+// The name a chat keeps its conversation under for the rest of the tab's visit (`persist`). An empty one keeps none.
+export function persistOf(element: HTMLElement): string | undefined {
+  return element.getAttribute('persist')?.trim() || undefined;
+}
+
 export function moduleProps(element: HTMLElement): Omit<AiModuleProps, 'tools'> {
   const text = (name: string) => element.getAttribute(name) ?? undefined;
   return {
