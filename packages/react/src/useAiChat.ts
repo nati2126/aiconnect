@@ -9,7 +9,7 @@
 // conversation a name in `persist` keeps it for the rest of the tab's visit, so the next page it loads takes it back
 // (savedConversation.ts).
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import {
   appendAnswer, createChatGuard, failureCodeOf, GuardStop, runConversation, takesToolImages, toolResultsForModel,
@@ -287,6 +287,8 @@ export function useAiChat({ system, tools, guards, toolImages = true, persist }:
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<AnswerFailure | null>(null);
+  // The chat left the page: a question sent after it, as one queued while the visitor connected, asks nothing.
+  const left = useRef(false);
   const name = useConversationName(persist);
 
   // The session is read from the client when the question is sent, so a question kept while the
@@ -295,7 +297,7 @@ export function useAiChat({ system, tools, guards, toolImages = true, persist }:
     const connection = client.state;
     const asked = typeof question === 'string' ? { text: question, attachments: [] } : question;
     const text = asked.text.trim();
-    if (connection.status !== 'connected' || (!text && asked.attachments.length === 0)) {
+    if (left.current || connection.status !== 'connected' || (!text && asked.attachments.length === 0)) {
       return;
     }
     activeGuard.current ??= createChatGuard(guards);
@@ -305,6 +307,18 @@ export function useAiChat({ system, tools, guards, toolImages = true, persist }:
   }, [client, tools, guards, toolImages, moduleMessages, failureMessages]);
 
   const stop = useCallback(() => abort.current?.abort(), []);
+
+  // A module that leaves the page, as on a route change or when its element is removed, stops the answer it
+  // runs and sends nothing more: either would go on streaming on the visitor's account, and run the site's tools,
+  // for a turn no one sees. The cleanup reads the answer running at that moment, so it holds the ref and not its
+  // value. StrictMode's second run of the effect finds the chat on the page again.
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      abort.current?.abort();
+    };
+  }, []);
 
   const reset = useCallback(() => {
     abort.current?.abort();
