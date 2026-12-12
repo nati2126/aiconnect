@@ -38,6 +38,11 @@ export class LocalConnection {
   private frozen = false;
   // Whether the browser lets this site reach the app's ports.
   readonly access: LocalAccessWatch;
+  // The session a Use TensorPass tap handed over and the app has not answered yet. Another tap hands it again,
+  // so the app holds one session for the tab however often the visitor taps.
+  private awaitingApp: string | null = null;
+  // The hand over being made, which a tap that overlaps it shares.
+  private handing: Promise<string> | null = null;
 
   constructor(env: LocalEnvironment) {
     this.env = env;
@@ -58,10 +63,33 @@ export class LocalConnection {
     return (await this.open()) ? this.wallet.provider : null;
   }
 
-  /** Makes the tab's new session and returns the address that hands it, with the page, to the app. */
+  /**
+   * Makes the tab's new session and returns the address that hands it, with the page, to the app. A tap while
+   * that session still waits for the app hands the same session again.
+   */
   async handOver(pageUrl: string): Promise<string> {
+    if (this.handing) {
+      return this.handing;
+    }
+    const handing = this.beginHandOver(pageUrl);
+    this.handing = handing;
+    try {
+      return await handing;
+    } finally {
+      if (this.handing === handing) {
+        this.handing = null;
+      }
+    }
+  }
+
+  private async beginHandOver(pageUrl: string): Promise<string> {
+    const held = this.channel ? null : await this.sessions.load();
+    if (held && held.id === this.awaitingApp) {
+      return handOverAddress(pageUrl, held);
+    }
     this.channel?.close();
     const session = await this.sessions.create(this.env.now());
+    this.awaitingApp = session.id;
     return handOverAddress(pageUrl, session);
   }
 
@@ -115,13 +143,16 @@ export class LocalConnection {
       onClose: (closed) => this.closed(closed),
     }, this.env.openSocket);
     if (!channel) {
-      // Sockets a freeze failed say nothing of the app.
+      // Sockets a freeze failed say nothing of the app. Otherwise the app declined or ended the session it was
+      // handed, so the next tap hands a new one.
       if (!this.frozen) {
+        this.awaitingApp = null;
         this.sessions.forgetEnded(this.env.now());
       }
       return null;
     }
     this.channel = channel;
+    this.awaitingApp = null;
     this.sessions.markAlive(this.env.now());
     this.wallet.connected();
     this.announce();

@@ -20,6 +20,9 @@ const ANSWERS = [
   'a\n\n\n\n- b\n\n\n• c\n\n1) d\n   ```\n   e\n   ```\n2) f\n***\n_ _ _\nlast',
   // A delimiter row that stops being one as it grows gives its header line back to the paragraph two lines up.
   'Intro\n| A |\n|---|x\nafter\nIntro\n| A |\n|---|---|\nnext\n> a\n> | B |\n> | - |-\nend',
+  // Bold words holding italic ones and the reverse, whose marks close only once their last asterisk arrives.
+  '**I\'d pick *Piranesi* tonight**\n***Piranesi* is calm** and *I loved **Piranesi** most*\n- **2 * 12 = 24 euros**\n'
+    + '| ***a** b* | *Piranesi***Gilead** |\n|---|---|\n| **a *b* c** | *x **y*** |',
 ];
 
 function freeze(value: unknown): void {

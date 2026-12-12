@@ -73,12 +73,22 @@ const IMAGE_SOURCE = String.raw`(?:<${LINK_DESTINATION}>|(?!<)${LINK_DESTINATION
 const linkTail = (destination: string) => String.raw`\]\(\s*${destination}${LINK_TITLE}\s*\)`;
 // The marks of a line, each read where it starts: bold, code, an image, a link, a bare address and italic, in
 // that order where two may start at one position, as one alternation of them would read the line.
-const STRONG = /\*\*([^*\n]+)\*\*/y;
+//
+// Bold words may hold italic ones and italic words bold ones, as in `**I'd pick *Piranesi* tonight**`, so each
+// reads past whole pairs of the other's marks, and past an asterisk with a space on both sides, as in `2 * 3`. An
+// italic's closing asterisk follows no space, as in CommonMark, and is not the first of bold words' marks. A run
+// of text holds no asterisk, so a line that closes none of its marks is still read once from each.
+const SPACED_ASTERISK = String.raw`(?<=\s)\*(?=\s)`;
+const EM_PAIR = String.raw`\*[^*\s][^*\n]*(?<!\s)\*`;
+const STRONG_PAIR = String.raw`\*\*[^*\n]+\*\*`;
+const STRONG_WORDS = String.raw`(?!\*\*)[^*\n]*(?:(?:${EM_PAIR}|${SPACED_ASTERISK})[^*\n]*)*`;
+const EM_WORDS = String.raw`(?=[^*\s]|${STRONG_PAIR})[^*\n]*(?:(?:${STRONG_PAIR}|${SPACED_ASTERISK})[^*\n]*)*(?<!\s)`;
+const STRONG = new RegExp(String.raw`\*\*(${STRONG_WORDS})\*\*`, 'y');
 const CODE = /\x60([^\x60\n]+)\x60/y;
 const IMAGE_TAIL = new RegExp(linkTail(IMAGE_SOURCE), 'y');
 const LINK_TAIL = new RegExp(linkTail(`(?:${ANGLED_HREF}|${BARE_HREF})`), 'y');
 const ADDRESS = new RegExp(String.raw`\b((?:https?:\/\/|www\.)${BARE_ADDRESS})`, 'iy');
-const EM = /\*([^*\s][^*\n]*?)\*/y;
+const EM = new RegExp(String.raw`\*(${EM_WORDS})\*(?!\*[^*\n]+\*\*)`, 'y');
 const LABEL_END = /[\]\n]/g;
 const MARK_STARTS = new Set(['*', '\x60', '!', '[', 'h', 'H', 'w', 'W']);
 const BULLET = /^\s*[-*•]\s+(.*)$/;

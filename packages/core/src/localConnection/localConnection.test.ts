@@ -129,6 +129,28 @@ async function handedOver(now?: () => number) {
   return context;
 }
 
+test('a second Use TensorPass before the app connects reuses the session, and a later tap starts another', async () => {
+  const { app, connection } = setup();
+  const [first, second] = await Promise.all([connection.handOver(PAGE), connection.handOver(PAGE)]);
+  assert.equal(second, first);
+  assert.equal(await connection.handOver(PAGE), first);
+  app.handedOver(first);
+  await connection.connect();
+  const third = await connection.handOver(PAGE);
+  assert.notEqual(third, first);
+  assert.match(third, INTENT);
+});
+
+test('a session no app greeted is not handed again: the next Use TensorPass starts another', async () => {
+  const { app, connection } = setup();
+  app.plays = {};
+  const first = await connection.handOver(PAGE);
+  assert.equal(await connection.connect(), null);
+  const second = await connection.handOver(PAGE);
+  assert.notEqual(second, first);
+  assert.match(second, INTENT);
+});
+
 test('Use TensorPass makes the tab\'s session and the intent address of the app, with no fallback', async () => {
   const { connection, storage } = setup();
   const address = await connection.handOver(PAGE);

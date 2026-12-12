@@ -123,6 +123,39 @@ test('a long address is cut in its label and kept whole in its link', () => {
   ]);
 });
 
+const plain = (text: string): InlineRun => ({ kind: 'text', text });
+const em = (...runs: InlineRun[]): InlineRun => ({ kind: 'em', runs });
+const strong = (...runs: InlineRun[]): InlineRun => ({ kind: 'strong', runs });
+
+test('bold words hold italic ones and italic words bold ones', () => {
+  const lines: [string, InlineRun[]][] = [
+    ['**I\'d pick *Piranesi* tonight**', [strong(plain('I\'d pick '), em(plain('Piranesi')), plain(' tonight'))]],
+    ['**By the author of *Piranesi***', [strong(plain('By the author of '), em(plain('Piranesi')))]],
+    ['***Piranesi* is calm**', [strong(em(plain('Piranesi')), plain(' is calm'))]],
+    ['***Piranesi***', [strong(em(plain('Piranesi')))]],
+    ['*I loved **Piranesi** most*', [em(plain('I loved '), strong(plain('Piranesi')), plain(' most'))]],
+    ['***Piranesi** is calm*', [em(strong(plain('Piranesi')), plain(' is calm'))]],
+    ['*Piranesi***Gilead**', [em(plain('Piranesi')), strong(plain('Gilead'))]],
+    ['*Piranesi**', [em(plain('Piranesi')), plain('*')]],
+    ['**Piranesi** and *Gilead*', [strong(plain('Piranesi')), plain(' and '), em(plain('Gilead'))]],
+  ];
+  for (const [line, runs] of lines) {
+    assert.deepEqual(inlineRuns(line), runs, line);
+  }
+});
+
+test('an asterisk with a space on both sides is text, inside bold and italic words too', () => {
+  assert.deepEqual(inlineRuns('**2 * 12 = 24 euros**'), [strong(plain('2 * 12 = 24 euros'))]);
+  assert.deepEqual(inlineRuns('*2 * 12* and 3 * 4'), [em(plain('2 * 12')), plain(' and 3 * 4')]);
+});
+
+test('bold words the stream has not closed yet show no word in italics that is not', () => {
+  assert.deepEqual(inlineRuns('**I\'d pick *Pira'), [plain('**I\'d pick *Pira')]);
+  assert.deepEqual(inlineRuns('**I\'d pick *Piranesi* to'), [
+    plain('**I\'d pick '), em(plain('Piranesi')), plain(' to'),
+  ]);
+});
+
 test('a link inside bold or italic text stays a link', () => {
   assert.deepEqual(inlineRuns('**[Free valuation](https://example.com/valuation)** or *https://example.com/sell*'), [
     {
@@ -183,6 +216,7 @@ test('a link inside a link\'s words goes through the guards too, whatever readin
 });
 
 test('a mark the stream has not closed yet stays plain text', () => {
+  assert.deepEqual(inlineRuns('Try ***Pira'), [{ kind: 'text', text: 'Try ***Pira' }]);
   assert.deepEqual(inlineRuns('Try **Pira'), [{ kind: 'text', text: 'Try **Pira' }]);
 });
 
@@ -373,23 +407,28 @@ test('a fence under a list item loses its indentation, and the numbered steps af
 // The single alternation the module read a line with before it read each mark where it starts, kept as the
 // reference the scan must match. Its destination read on past `](`. The alternation kept a link's words as one
 // string; the reference reads them with its own bold, code and italic, since a link's words hold no link and no
-// bare address. A bare address is labelled by the module, whose labels the tests above check.
+// bare address. A bare address is labelled by the module, whose labels the tests above check. Bold and italic are
+// written here as the module reads them, with the other's marks inside.
 const OLD_DESTINATION = String.raw`(?:[^()\s>]|\([^()\s>]*\)|\()+`;
 const OLD_TAIL = (destination: string) => String.raw`\(\s*${destination}(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)`;
 const OLD_ADDRESS = String.raw`(?:[^\s()\]>"'\x60*]*(?:\([^\s()\]>"'\x60*]*\)|[^\s)\]>"'\x60*.,;:!?]))+`;
+const OLD_STRONG = String.raw`\*\*((?!\*\*)(?:[^*\n]|\*[^*\s][^*\n]*(?<!\s)\*|(?<=\s)\*(?=\s))*)\*\*`;
+const OLD_STRONG_PAIR = String.raw`\*\*[^*\n]+\*\*`;
+const OLD_EM = String.raw`\*((?=[^*\s]|${OLD_STRONG_PAIR})(?:[^*\n]|${OLD_STRONG_PAIR}|(?<=\s)\*(?=\s))*(?<!\s))`
+  + String.raw`\*(?!\*[^*\n]+\*\*)`;
 const OLD_INLINE = new RegExp([
-  String.raw`\*\*([^*\n]+)\*\*`,
+  OLD_STRONG,
   String.raw`\x60([^\x60\n]+)\x60`,
   String.raw`!\[([^\]\n]*)\]${OLD_TAIL(`(?:<${OLD_DESTINATION}>|(?!<)${OLD_DESTINATION})`)}`,
   String.raw`\[([^\]\n]+)\]${OLD_TAIL(String.raw`(?:<(?=(?<angled>${OLD_DESTINATION})>)\k<angled>>`
     + String.raw`|(?!<)(?=(?<bare>${OLD_DESTINATION}))\k<bare>)`)}`,
   String.raw`\b((?:https?:\/\/|www\.)${OLD_ADDRESS})`,
-  String.raw`\*([^*\s][^*\n]*?)\*`,
+  OLD_EM,
 ].join('|'), 'gi');
 const OLD_WORDS = new RegExp([
-  String.raw`\*\*([^*\n]+)\*\*`,
+  OLD_STRONG,
   String.raw`\x60([^\x60\n]+)\x60`,
-  String.raw`\*([^*\s][^*\n]*?)\*`,
+  OLD_EM,
 ].join('|'), 'g');
 
 function oldWordRun([, strong, code, em]: RegExpExecArray): InlineRun {
@@ -465,7 +504,8 @@ function readTime(text: string): number {
 // ![a]( and 110 ms for [a]( repeated over a line of 16,000 characters. Read once, each takes under 1 ms on a quiet
 // machine, and the bound leaves room for a busy one.
 test('a line of 16,000 characters of marks that never close is read once', () => {
-  for (const unit of ['[', '![', '[a](', '![a](', '[a](x', '![a](x', '[a](<', '[a](x((', '[a](x "', '**a', '*a']) {
+  for (const unit of ['[', '![', '[a](', '![a](', '[a](x', '![a](x', '[a](<', '[a](x((', '[a](x "', '**a', '*a',
+    '**a *b* ', '**a*b', '*a **b** ', '*a **b', '**a * ', '*a * ']) {
     const time = readTime(unit.repeat(Math.ceil(16_000 / unit.length)));
     assert.ok(time < 20, `${unit}: ${time.toFixed(2)} ms per reading`);
   }

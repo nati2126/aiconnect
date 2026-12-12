@@ -148,6 +148,10 @@ function brokenStream(config: WebSessionConfig, failure: unknown, started: boole
   return new WalletRequestError(`${config.providerName}: ${message}`, UNREACHABLE_STATUS, undefined, code);
 }
 
+// OpenRouter and the plan gateway end an answer with a finish reason, then `[DONE]`. A body that closes with
+// neither was cut off: the text already streamed stays, and the answer is interrupted.
+const NO_FINISH_SIGNAL = 'the answer ended without a finish signal';
+
 async function chat(config: WebSessionConfig, request: ChatRequest): Promise<ChatResponse> {
   const response = await answered(config, request);
   const answer = new AnswerAssembly(config.model);
@@ -158,20 +162,29 @@ async function chat(config: WebSessionConfig, request: ChatRequest): Promise<Cha
       request.onStart?.({ providerName: config.providerName, model: answer.model });
     }
   };
+  const events = serverSentEvents(response);
   try {
-    for await (const event of serverSentEvents(response)) {
-      throwStreamError(config, event, started);
-      const text = answer.add(event as Chunk);
+    let next = await events.next();
+    for (; !next.done; next = await events.next()) {
+      throwStreamError(config, next.value, started);
+      const text = answer.add(next.value as Chunk);
       if (text) {
         start();
         request.onText?.(text);
       }
+    }
+    if (!next.value && !answer.hasFinishReason()) {
+      throw brokenStream(config, new Error(NO_FINISH_SIGNAL), started);
     }
     start();
     return answer.response();
   } catch (failure) {
     throw failure instanceof WalletRequestError || request.signal?.aborted
       ? failure : brokenStream(config, failure, started);
+  } finally {
+    // A loop left by a throw, an error event or an `onText` that fails, leaves the reader suspended, so it is
+    // ended here: its own `finally` cancels the provider's stream, which stops the answer and its billing.
+    await events.return(false);
   }
 }
 

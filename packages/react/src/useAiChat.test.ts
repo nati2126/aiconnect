@@ -211,6 +211,43 @@ test('a question sent while an answer runs stops that answer, which stays out of
   ]);
 });
 
+// The component of the hook mounts, then leaves the page: each effect of its last render runs, then every cleanup.
+function unmount(): void {
+  for (const effect of cells.effects.splice(0)) {
+    const cleanup = effect();
+    if (typeof cleanup === 'function') {
+      cells.cleanups.push(cleanup as () => void);
+    }
+  }
+  runCleanups();
+}
+
+test('a module that leaves the page stops the answer it runs, with no failure to show', async () => {
+  const { session, requests, asked } = heldFirstSession('error');
+  const { chat } = useConnectedChat(session);
+  const first = chat.send('Which book first?');
+  await asked(1);
+  unmount();
+  // Read before the answer ends, since an answer that goes on running never ends here.
+  assert.equal(requests[0].signal?.aborted, true);
+  await first;
+  assert.equal(cells.values[6], null);
+});
+
+test('a chat that left the page sends nothing more, as a question queued before it left', async () => {
+  const { session, requests } = bookSession('Try Piranesi.');
+  const { chat, turns } = useConnectedChat(session);
+  unmount();
+  await chat.send('Which book first?');
+  assert.equal(requests.length, 0);
+  assert.deepEqual(turns(), []);
+});
+
+test('a module that leaves the page with no answer running stops nothing', () => {
+  useConnectedChat(bookSession('Try Piranesi.').session);
+  assert.doesNotThrow(unmount);
+});
+
 test('stop flags the turn it cut, and a stop or a question once the answer ended flags nothing', async () => {
   const { session, asked } = heldFirstSession('error', 'Try Piranesi.');
   const { chat, turns } = useConnectedChat(session);
@@ -360,9 +397,10 @@ function useRenderedChat(options: UseAiChatOptions) {
 // Lets the settled state the effects wait for arrive.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-// The cells after the hook's own: the name the conversation is kept under, whether the page settled which AI
+// The cells after the hook's own, the ref of whether the chat left the page included: the name the conversation is
+// kept under, whether the page settled which AI
 // answers it, the latest values of the hook, then whether the page took the conversation back.
-const restoredCell = 10;
+const restoredCell = 11;
 const turnsCell = 4;
 
 const PIRANESI = 'https://books.example/piranesi';
